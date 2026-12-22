@@ -30,6 +30,8 @@
       let pointerBladder = null;
       const heldKeys = new Set();
       let bladders = [];
+      const airParticles = [];
+      const sparkles = [];
       const GAME_STATE = Object.freeze({
         MENU: 'menu',
         PLAYING: 'playing',
@@ -64,11 +66,13 @@
         heldKeys.clear();
         embers.length = 0;
         bladders = [
-          { key: 'A', label: 'A', sx: .31, sy: .58, pressure: 0, compression: 0, held: false, hue: 278 },
-          { key: 'S', label: 'S', sx: .43, sy: .44, pressure: 0, compression: 0, held: false, hue: 258 },
-          { key: 'D', label: 'D', sx: .57, sy: .44, pressure: 0, compression: 0, held: false, hue: 292 },
-          { key: 'F', label: 'F', sx: .69, sy: .58, pressure: 0, compression: 0, held: false, hue: 240 }
+          { key: 'A', label: 'A', sx: .31, sy: .58, pressure: 0, compression: 0, held: false, hue: 278, recoil: 0, releaseCharge: 0 },
+          { key: 'S', label: 'S', sx: .43, sy: .44, pressure: 0, compression: 0, held: false, hue: 258, recoil: 0, releaseCharge: 0 },
+          { key: 'D', label: 'D', sx: .57, sy: .44, pressure: 0, compression: 0, held: false, hue: 292, recoil: 0, releaseCharge: 0 },
+          { key: 'F', label: 'F', sx: .69, sy: .58, pressure: 0, compression: 0, held: false, hue: 240, recoil: 0, releaseCharge: 0 }
         ];
+        airParticles.length = 0;
+        sparkles.length = 0;
       }
 
       resetLevel();
@@ -308,19 +312,31 @@
         const baseRadius = Math.max(34, Math.min(width, height) * .055);
 
         for (const bladder of bladders) {
+          const wasHeld = bladder.held;
           bladder.held = heldKeys.has(bladder.key) ||
             (pointerBladder === bladder && pointer.active);
           const targetCompression = bladder.held ? 1 : 0;
           bladder.compression += (targetCompression - bladder.compression) *
             (1 - Math.exp(-dt * (bladder.held ? 7 : 5)));
+          if (bladder.held) {
+            bladder.releaseCharge = Math.max(bladder.releaseCharge, bladder.compression);
+          }
+          if (wasHeld && !bladder.held) {
+            bladder.releaseCharge = Math.max(bladder.releaseCharge, bladder.compression);
+            launchBladder(bladder);
+          }
           bladder.pressure += ((bladder.held ? 100 : 0) - bladder.pressure) *
             (1 - Math.exp(-dt * (bladder.held ? 5 : 3)));
+
+          bladder.recoil *= Math.exp(-dt * 7);
+          if (!bladder.held) bladder.recoil += Math.sin(time * .028) * dt * .018;
 
           const cx = bladder.sx * width;
           const cy = bladder.sy * height;
           const compression = bladder.compression;
-          const squash = 1 - compression * .34;
-          const stretch = 1 + compression * .18;
+          const recoil = bladder.recoil;
+          const squash = 1 - compression * .34 + recoil * .12;
+          const stretch = 1 + compression * .18 - recoil * .05;
           const pulse = 1 + Math.sin(time * .009 + bladder.hue) * compression * .025;
           const rx = baseRadius * stretch * pulse;
           const ry = baseRadius * squash * pulse;
@@ -389,6 +405,90 @@
             }
           }
         }
+      }
+
+      function launchBladder(bladder) {
+        const charge = Math.max(.08, bladder.releaseCharge);
+        const cx = bladder.sx * width;
+        const cy = bladder.sy * height;
+        const count = Math.round(4 + charge * 18);
+        for (let i = 0; i < count; i++) {
+          const angle = TAU * i / count + (Math.random() - .5) * .55;
+          const speed = 35 + charge * (70 + Math.random() * 55);
+          airParticles.push({
+            x: cx + (Math.random() - .5) * 12,
+            y: cy + (Math.random() - .5) * 12,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            life: .65 + charge * .55,
+            maxLife: .65 + charge * .55,
+            size: 2 + charge * 5,
+            hue: bladder.hue
+          });
+        }
+        const sparkCount = 5 + Math.round(charge * 10);
+        for (let i = 0; i < sparkCount; i++) {
+          const angle = Math.random() * TAU;
+          const radius = 15 + Math.random() * 38;
+          sparkles.push({
+            x: cx + Math.cos(angle) * radius,
+            y: cy + Math.sin(angle) * radius,
+            vx: (Math.random() - .5) * 18,
+            vy: (Math.random() - .5) * 18,
+            life: .32 + Math.random() * .38,
+            maxLife: .7,
+            size: 1 + Math.random() * 2.2
+          });
+        }
+        bladder.recoil = .42 + charge * .45;
+        bladder.releaseCharge = 0;
+      }
+
+      function updateParticles(dt) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (let i = airParticles.length - 1; i >= 0; i--) {
+          const p = airParticles[i];
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.vx *= Math.exp(-dt * 1.4);
+          p.vy *= Math.exp(-dt * 1.4);
+          p.life -= dt;
+          if (p.life <= 0) {
+            airParticles.splice(i, 1);
+            continue;
+          }
+          ctx.globalAlpha = Math.min(1, p.life / p.maxLife);
+          ctx.strokeStyle = `hsla(${p.hue + 25}, 75%, 78%, .72)`;
+          ctx.lineWidth = p.size;
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(p.x - p.vx * dt * 2.2, p.y - p.vy * dt * 2.2);
+          ctx.stroke();
+        }
+        for (let i = sparkles.length - 1; i >= 0; i--) {
+          const s = sparkles[i];
+          s.x += s.vx * dt;
+          s.y += s.vy * dt;
+          s.life -= dt;
+          if (s.life <= 0) {
+            sparkles.splice(i, 1);
+            continue;
+          }
+          const alpha = s.life / s.maxLife;
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = '#fff6d2';
+          ctx.translate(s.x, s.y);
+          ctx.beginPath();
+          ctx.moveTo(0, -s.size * 2);
+          ctx.lineTo(s.size * .55, 0);
+          ctx.lineTo(0, s.size * 2);
+          ctx.lineTo(-s.size * .55, 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+        ctx.restore();
       }
 
       function updateAndDrawEmbers(dt) {
@@ -471,6 +571,7 @@
         }
 
         drawBellows();
+        updateParticles(dt);
         updateAndDrawEmbers(dt);
         drawHUD();
         drawStateOverlay();
