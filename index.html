@@ -27,6 +27,9 @@
       let pumping = false;
       let pointer = { x: 0, y: 0, active: false };
       let activeLevel = null;
+      let pointerBladder = null;
+      const heldKeys = new Set();
+      let bladders = [];
       const GAME_STATE = Object.freeze({
         MENU: 'menu',
         PLAYING: 'playing',
@@ -57,7 +60,15 @@
         energy = 100;
         pumping = false;
         pointer.active = false;
+        pointerBladder = null;
+        heldKeys.clear();
         embers.length = 0;
+        bladders = [
+          { key: 'A', label: 'A', sx: .31, sy: .58, pressure: 0, compression: 0, held: false, hue: 278 },
+          { key: 'S', label: 'S', sx: .43, sy: .44, pressure: 0, compression: 0, held: false, hue: 258 },
+          { key: 'D', label: 'D', sx: .57, sy: .44, pressure: 0, compression: 0, held: false, hue: 292 },
+          { key: 'F', label: 'F', sx: .69, sy: .58, pressure: 0, compression: 0, held: false, hue: 240 }
+        ];
       }
 
       resetLevel();
@@ -293,6 +304,93 @@
         ctx.restore();
       }
 
+      function drawAirBladders(dt) {
+        const baseRadius = Math.max(34, Math.min(width, height) * .055);
+
+        for (const bladder of bladders) {
+          bladder.held = heldKeys.has(bladder.key) ||
+            (pointerBladder === bladder && pointer.active);
+          const targetCompression = bladder.held ? 1 : 0;
+          bladder.compression += (targetCompression - bladder.compression) *
+            (1 - Math.exp(-dt * (bladder.held ? 7 : 5)));
+          bladder.pressure += ((bladder.held ? 100 : 0) - bladder.pressure) *
+            (1 - Math.exp(-dt * (bladder.held ? 5 : 3)));
+
+          const cx = bladder.sx * width;
+          const cy = bladder.sy * height;
+          const compression = bladder.compression;
+          const squash = 1 - compression * .34;
+          const stretch = 1 + compression * .18;
+          const pulse = 1 + Math.sin(time * .009 + bladder.hue) * compression * .025;
+          const rx = baseRadius * stretch * pulse;
+          const ry = baseRadius * squash * pulse;
+          const facets = 8;
+
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.shadowColor = `hsla(${bladder.hue}, 75%, 72%, ${.28 + compression * .32})`;
+          ctx.shadowBlur = 16 + compression * 18;
+
+          ctx.beginPath();
+          for (let i = 0; i < facets; i++) {
+            const angle = -Math.PI / 2 + i * TAU / facets;
+            const wobble = i % 2 === 0 ? 1.05 : .92;
+            const x = Math.cos(angle) * rx * wobble;
+            const y = Math.sin(angle) * ry;
+            i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+          }
+          ctx.closePath();
+          const sac = ctx.createRadialGradient(-rx*.25, -ry*.35, 0, 0, 0, rx);
+          sac.addColorStop(0, `hsla(${bladder.hue + 18}, 85%, 88%, .92)`);
+          sac.addColorStop(.28, `hsla(${bladder.hue}, 68%, 68%, .82)`);
+          sac.addColorStop(.72, `hsla(${bladder.hue - 18}, 58%, 42%, .88)`);
+          sac.addColorStop(1, `hsla(${bladder.hue - 28}, 55%, 24%, .96)`);
+          ctx.fillStyle = sac;
+          ctx.fill();
+
+          ctx.shadowBlur = 0;
+          ctx.strokeStyle = `hsla(${bladder.hue + 20}, 70%, 88%, ${.38 + compression * .28})`;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(0, -ry);
+          ctx.lineTo(-rx*.48, .05*ry);
+          ctx.lineTo(0, ry);
+          ctx.lineTo(rx*.48, .05*ry);
+          ctx.closePath();
+          ctx.fillStyle = `rgba(255,255,255,${.07 + compression * .10})`;
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(225,211,255,.28)';
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(-rx*.48, .05*ry);
+          ctx.lineTo(0, ry);
+          ctx.moveTo(0, -ry);
+          ctx.lineTo(rx*.48, .05*ry);
+          ctx.stroke();
+
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = bladder.held ? '#fff3c8' : 'rgba(245,238,255,.92)';
+          ctx.font = `700 ${Math.max(14, baseRadius*.38)}px Georgia`;
+          ctx.fillText(bladder.label, 0, ry * 1.58);
+          ctx.font = '11px Georgia';
+          ctx.fillStyle = 'rgba(255,218,159,.9)';
+          ctx.fillText(Math.round(bladder.pressure) + '%', 0, ry * 1.58 + 17);
+          ctx.restore();
+
+          if (bladder.held) {
+            for (let i = 0; i < 2; i++) {
+              if (Math.random() < .18) {
+                spawnEmber(cx + (Math.random()-.5)*rx, cy - ry*.2);
+              }
+            }
+          }
+        }
+      }
+
       function updateAndDrawEmbers(dt) {
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
@@ -351,14 +449,13 @@
         lastTimestamp = now;
         time += dt * 1000;
         drawBackground();
+        drawAirBladders(dt);
+        pumping = bladders.some(bladder => bladder.held);
 
         if (gameState === GAME_STATE.PLAYING) {
           if (pumping) {
             score += 55 * dt;
             energy = Math.min(100, energy + 13 * dt);
-            for (let i = 0; i < 2; i++) {
-              spawnEmber(width*.5+(Math.random()-.5)*45,height*.58+(Math.random()*30-20));
-            }
           } else {
             energy -= 8 * dt;
           }
@@ -397,10 +494,21 @@
       function togglePause() {
         if (gameState === GAME_STATE.PLAYING) {
           pumping = false;
+          heldKeys.clear();
+          pointerBladder = null;
           gameState = GAME_STATE.PAUSED;
         } else if (gameState === GAME_STATE.PAUSED) {
           gameState = GAME_STATE.PLAYING;
         }
+      }
+
+      function hitBladder(x, y) {
+        const radius = Math.max(48, Math.min(width, height) * .065);
+        return bladders.find(bladder => {
+          const dx = x - bladder.sx * width;
+          const dy = y - bladder.sy * height;
+          return dx * dx + dy * dy <= radius * radius;
+        }) || null;
       }
 
       canvas.addEventListener('pointerdown', e => {
@@ -411,15 +519,21 @@
             gameState === GAME_STATE.GAME_OVER) {
           startOrAdvance();
         } else if (gameState === GAME_STATE.PLAYING) {
-          setPump(true);
-          canvas.setPointerCapture?.(e.pointerId);
+          pointerBladder = hitBladder(pointer.x, pointer.y);
+          if (pointerBladder) canvas.setPointerCapture?.(e.pointerId);
         }
       });
       canvas.addEventListener('pointermove', e => {
         pointer.x=e.clientX; pointer.y=e.clientY;
       });
-      window.addEventListener('pointerup', () => setPump(false));
-      canvas.addEventListener('pointercancel', () => setPump(false));
+      window.addEventListener('pointerup', () => {
+        pointer.active = false;
+        pointerBladder = null;
+      });
+      canvas.addEventListener('pointercancel', () => {
+        pointer.active = false;
+        pointerBladder = null;
+      });
       window.addEventListener('keydown', e => {
         if (e.code === 'KeyP' || e.code === 'Escape') {
           e.preventDefault();
@@ -438,17 +552,20 @@
               gameState === GAME_STATE.GAME_OVER) startOrAdvance();
           return;
         }
+        if (/^Key[ASDF]$/.test(e.code) && gameState === GAME_STATE.PLAYING) {
+          e.preventDefault();
+          heldKeys.add(e.code.slice(3));
+          return;
+        }
         if (e.code === 'Space') {
           e.preventDefault();
           if (gameState === GAME_STATE.MENU) {
             startOrAdvance();
-          } else if (gameState === GAME_STATE.PLAYING) {
-            setPump(true);
           }
         }
       });
       window.addEventListener('keyup', e => {
-        if (e.code === 'Space' || e.code === 'Enter') setPump(false);
+        if (/^Key[ASDF]$/.test(e.code)) heldKeys.delete(e.code.slice(3));
       });
       window.addEventListener('resize', resize);
       resize();
