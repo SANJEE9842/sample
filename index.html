@@ -23,8 +23,18 @@
       let dpr = 1;
       let time = 0;
       let score = 0;
+      let energy = 100;
       let pumping = false;
       let pointer = { x: 0, y: 0, active: false };
+      let activeLevel = null;
+      const GAME_STATE = Object.freeze({
+        MENU: 'menu',
+        PLAYING: 'playing',
+        PAUSED: 'paused',
+        LEVEL_COMPLETE: 'level_complete',
+        GAME_OVER: 'game_over'
+      });
+      let gameState = GAME_STATE.MENU;
 
       const dust = Array.from({ length: 90 }, (_, i) => ({
         x: Math.random(),
@@ -36,6 +46,21 @@
       }));
 
       const embers = [];
+
+      function resetLevel(levelNumber = 1) {
+        activeLevel = {
+          number: levelNumber,
+          target: 300,
+          name: 'First Current'
+        };
+        score = 0;
+        energy = 100;
+        pumping = false;
+        pointer.active = false;
+        embers.length = 0;
+      }
+
+      resetLevel();
 
       function resize() {
         dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -213,7 +238,12 @@
         ctx.fillText('Hold / press to stir the warm current', width/2, 69);
         ctx.fillStyle = '#ffc98a';
         ctx.font = '14px Georgia';
-        ctx.fillText('Glow ' + String(score).padStart(3,'0'), width/2, height-28);
+        ctx.fillText(
+          'Glow ' + String(Math.floor(score)).padStart(3,'0') +
+          ' / ' + activeLevel.target + '   Energy ' + Math.ceil(Math.max(0, energy)),
+          width/2,
+          height-28
+        );
         ctx.restore();
       }
 
@@ -263,14 +293,14 @@
         ctx.restore();
       }
 
-      function updateAndDrawEmbers(delta) {
+      function updateAndDrawEmbers(dt) {
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
         for (let i=embers.length-1;i>=0;i--) {
           const e = embers[i];
-          e.x += e.vx * delta;
-          e.y += e.vy * delta;
-          e.life -= delta*.0018;
+          e.x += e.vx * dt * 60;
+          e.y += e.vy * dt * 60;
+          e.life -= dt * 1.8;
           if (e.life <= 0) { embers.splice(i,1); continue; }
           ctx.globalAlpha = e.life*.8;
           ctx.fillStyle = '#ffc36f';
@@ -281,30 +311,109 @@
         ctx.restore();
       }
 
+      function drawStateOverlay() {
+        let title = '';
+        let subtitle = '';
+        if (gameState === GAME_STATE.MENU) {
+          title = 'GEODE BELLOWS';
+          subtitle = 'Press, tap, or Enter to begin';
+        } else if (gameState === GAME_STATE.PAUSED) {
+          title = 'PAUSED';
+          subtitle = 'Press P or Escape to resume';
+        } else if (gameState === GAME_STATE.LEVEL_COMPLETE) {
+          title = 'CURRENT AWAKENED';
+          subtitle = 'Press R or tap to play again';
+        } else if (gameState === GAME_STATE.GAME_OVER) {
+          title = 'CURRENT FADES';
+          subtitle = 'Press R or tap to reset';
+        }
+        if (!title) return;
+
+        ctx.save();
+        ctx.fillStyle = 'rgba(7, 5, 12, .68)';
+        ctx.fillRect(0, 0, width, height);
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#eadcf7';
+        ctx.shadowColor = '#b58bd3';
+        ctx.shadowBlur = 18;
+        ctx.font = '600 32px Georgia';
+        ctx.fillText(title, width / 2, height * .45);
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#d9c7e5';
+        ctx.font = '15px Georgia';
+        ctx.fillText(subtitle, width / 2, height * .45 + 34);
+        ctx.restore();
+      }
+
+      let lastTimestamp = null;
       function loop(now) {
-        const delta = Math.min(32, now - (time || now));
-        time = now;
+        const dt = lastTimestamp === null ? 0 : Math.min((now - lastTimestamp) / 1000, 0.05);
+        lastTimestamp = now;
+        time += dt * 1000;
         drawBackground();
 
-        if (pumping) {
-          score += 1;
-          for (let i=0;i<2;i++) {
-            spawnEmber(width*.5+(Math.random()-.5)*45,height*.58+(Math.random()*30-20));
+        if (gameState === GAME_STATE.PLAYING) {
+          if (pumping) {
+            score += 55 * dt;
+            energy = Math.min(100, energy + 13 * dt);
+            for (let i = 0; i < 2; i++) {
+              spawnEmber(width*.5+(Math.random()-.5)*45,height*.58+(Math.random()*30-20));
+            }
+          } else {
+            energy -= 8 * dt;
+          }
+          if (score >= activeLevel.target) {
+            score = activeLevel.target;
+            pumping = false;
+            gameState = GAME_STATE.LEVEL_COMPLETE;
+          } else if (energy <= 0) {
+            energy = 0;
+            pumping = false;
+            gameState = GAME_STATE.GAME_OVER;
           }
         }
 
         drawBellows();
-        updateAndDrawEmbers(delta);
+        updateAndDrawEmbers(dt);
         drawHUD();
+        drawStateOverlay();
         requestAnimationFrame(loop);
       }
 
-      function setPump(value) { pumping = value; }
+      function setPump(value) {
+        pumping = gameState === GAME_STATE.PLAYING && value;
+      }
+
+      function startOrAdvance() {
+        if (gameState === GAME_STATE.MENU) {
+          resetLevel(activeLevel ? activeLevel.number : 1);
+          gameState = GAME_STATE.PLAYING;
+        } else if (gameState === GAME_STATE.LEVEL_COMPLETE || gameState === GAME_STATE.GAME_OVER) {
+          resetLevel(activeLevel ? activeLevel.number : 1);
+          gameState = GAME_STATE.PLAYING;
+        }
+      }
+
+      function togglePause() {
+        if (gameState === GAME_STATE.PLAYING) {
+          pumping = false;
+          gameState = GAME_STATE.PAUSED;
+        } else if (gameState === GAME_STATE.PAUSED) {
+          gameState = GAME_STATE.PLAYING;
+        }
+      }
+
       canvas.addEventListener('pointerdown', e => {
         pointer.active = true;
         pointer.x=e.clientX; pointer.y=e.clientY;
-        setPump(true);
-        canvas.setPointerCapture?.(e.pointerId);
+        if (gameState === GAME_STATE.MENU ||
+            gameState === GAME_STATE.LEVEL_COMPLETE ||
+            gameState === GAME_STATE.GAME_OVER) {
+          startOrAdvance();
+        } else if (gameState === GAME_STATE.PLAYING) {
+          setPump(true);
+          canvas.setPointerCapture?.(e.pointerId);
+        }
       });
       canvas.addEventListener('pointermove', e => {
         pointer.x=e.clientX; pointer.y=e.clientY;
@@ -312,7 +421,31 @@
       window.addEventListener('pointerup', () => setPump(false));
       canvas.addEventListener('pointercancel', () => setPump(false));
       window.addEventListener('keydown', e => {
-        if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); setPump(true); }
+        if (e.code === 'KeyP' || e.code === 'Escape') {
+          e.preventDefault();
+          togglePause();
+          return;
+        }
+        if (e.code === 'KeyR' &&
+            (gameState === GAME_STATE.LEVEL_COMPLETE || gameState === GAME_STATE.GAME_OVER)) {
+          startOrAdvance();
+          return;
+        }
+        if (e.code === 'Enter') {
+          e.preventDefault();
+          if (gameState === GAME_STATE.MENU ||
+              gameState === GAME_STATE.LEVEL_COMPLETE ||
+              gameState === GAME_STATE.GAME_OVER) startOrAdvance();
+          return;
+        }
+        if (e.code === 'Space') {
+          e.preventDefault();
+          if (gameState === GAME_STATE.MENU) {
+            startOrAdvance();
+          } else if (gameState === GAME_STATE.PLAYING) {
+            setPump(true);
+          }
+        }
       });
       window.addEventListener('keyup', e => {
         if (e.code === 'Space' || e.code === 'Enter') setPump(false);
